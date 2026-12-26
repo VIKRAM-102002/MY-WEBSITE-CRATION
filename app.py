@@ -55,6 +55,7 @@ SKIP_PATHS = re.compile(
     r"privacy|terms|faq|search|help|support|tag|tags)\b",
     re.I,
 )
+BAD_TITLES = {"", "loading", "bluerose one", "book store", "home"}
 GEMINI_MODELS = [
     m.strip()
     for m in os.environ.get(
@@ -296,12 +297,12 @@ def read_book(url):
     page = BeautifulSoup(fetch(url), "html.parser")
     data = structured_data(page)
     heading = page.find("h1")
-    title = (
-        as_text(data.get("name"))
-        or (heading.get_text(" ", strip=True) if heading else "")
-        or get_meta(page, "og:title", "title")
-        or unquote(url.rstrip("/").split("/")[-1]).replace("-", " ").title()
-    )
+    candidates = [
+        as_text(data.get("name")),
+        heading.get_text(" ", strip=True) if heading else "",
+        get_meta(page, "og:title", "title"),
+    ]
+    title = next((c for c in candidates if c.strip().lower() not in BAD_TITLES), "")
     book = {
         "title": title,
         "author": as_text(data.get("author")) or get_meta(page, "author"),
@@ -329,6 +330,9 @@ def read_book(url):
                 notes[url] = "filled by Gemini, please verify: " + ", ".join(filled)
         except Exception as error:
             notes[url] = f"Gemini could not read page: {error}"
+
+    if book["title"].strip().lower() in BAD_TITLES:
+        book["title"] = unquote(url.rstrip("/").split("/")[-1]).replace("-", " ").title()
 
     book["synopsis"] = book["synopsis"][:32000]
     return book
@@ -415,7 +419,7 @@ def export():
     workbook = Workbook()
     good = workbook.active
     good.title = "Books"
-    add_row(good, [col for col, _ in EXCEL_COLUMNS] + ["cover-file"])
+    add_row(good, [col for col, _ in EXCEL_COLUMNS] + ["cover-file-name"])
     check = workbook.create_sheet("Check these")
     add_row(check, ["book_url", "problem"])
 
@@ -430,8 +434,13 @@ def export():
                 add_row(check, [url, f"failed: {error}"])
                 continue
 
-            if item["author"].strip().lower() in ("none", "null", "n/a", "na", "-"):
+            author_clean = item["author"].strip()
+            if (
+                author_clean.lower() in ("none", "null", "n/a", "na", "-")
+                or re.match(r"^by\b\s*\|", author_clean, re.I)
+            ):
                 item["author"] = ""
+
             item["title"] = clean_title(item["title"])
             item["synopsis"] = re.sub(r"\s*Read (More|Less)\s*$", "", item["synopsis"])
 
@@ -483,5 +492,5 @@ def export():
 
 
 if __name__ == "__main__":
-    print("*** VERSION 16 (Universal + Gemini Retry) is running ***")
+    print("*** VERSION 17 (Universal + Clean Title/Author) is running ***")
     app.run()
